@@ -164,3 +164,14 @@ def test_a_failed_cloud_call_after_a_climb_hands_back_to_the_local_brain(brain):
     assert status == 200 and models == [local(), local(), CLOUD, local()]
     assert out["reply"] == "I did what I could."
     assert "CLOUD BRAIN NOT USED (cloud:google:gemini-3.8-flash)" in log()
+
+
+def test_an_empty_promise_after_a_push_climbs_to_the_cloud(brain):
+    # Live log 2026-12-02: "I'm checking your NVIDIA drivers - just give me a sec!" twice, no tool, then nothing.
+    models, ran = recorded(brain, [("I'll check your NVIDIA drivers right now!", []),
+                                   ("*Calling tool…*\n\nI'm checking your drivers - just give me a sec!", []),
+                                   ("", [("open_app", {"name": "NVIDIA App"})]), ("The NVIDIA App is open.", [])])
+    out, _ = app.answer("is there any update for my nvidia driver")
+    assert models == [local(), local(), CLOUD, CLOUD]
+    assert ran == [("open_app", {"name": "NVIDIA App"})]
+    assert "CLIMB -> cloud:google:gemini-3.8-flash: it kept saying it would do it" in log()

@@ -17,6 +17,7 @@ Stuck signs (numbers in config/model_routing.json, see router.DEFAULTS):
   - the same tool call with the same result REPEAT_LIMIT times in a row
   - cloud_after_turns brain turns without finishing
   - the local brain says it can't, on a task where it already used tools
+  - it promised an action (or wrote a tool call out as words), was pushed once, and still called no tool
 A task climbs at most once. If the cloud model's free uses are used up (with the free ladder: every free model's) she stays local and says so.
 """
 
@@ -114,6 +115,56 @@ def at_answer(task, text, s):
     if (task.get("calls") or task.get("steps")) and CANT.search(text or ""):
         return climb(task, "it said it couldn't do it")
     return False
+
+
+# Her own reply promising an action she didn't take. The small models write a curly ’ as often as a straight ' -
+# "I’ll check that right now." with no tool call slipped through (2026-11-23), as did every "check/look/find" verb.
+# "let me know..." is a question to the user, not a promise.
+PROMISE_RE = re.compile(
+    r"\b(i['’]?ll|i will|i['’]?m|i am|let me(?! know)|going to|now)\b[^.!?]{0,30}\b(click|open|search|play|scroll|type|"
+    r"press|clos|select|tap|launch|start|go to|navigat|lock|mut|paus|turn|(?<!all )set|shut|restart|remind|delet|mov|install|"
+    r"check|look|find|scan|measur)"
+    r"|\b(lock|open|clos|play|search|launch|start|turn|mut|paus|set|shut|restart|delet|mov|install|clean|check|scan|switch|focus|"
+    r"measur)\w*ing\b[^.!?]{0,30}\b(now|right away)\b|\bi['’]?ll do (it|that) (right away|now)\b", re.I)
+# The small local brain writes a tool call as words instead of making it: "*Calling tool…*", "*(Calling: `nvidia-smi`
+# to check …)*", "*(Wait for result.)*" (live log 2026-12-02: four requests, eight turns, not one real step).
+FAKE_CALL_RE = re.compile(r"^[ \t]*[*_(]+[ \t]*(calling\b|running\b|executing\b|wait(ing)? for (the )?result)[^\n]*$",
+                          re.I | re.M)
+# "I've installed it" / "all set" - a claim that something was done, which a reply with no step at all can't make
+# true. Narrower than conversation.DONE_CLAIM_RE ("I'm ready to help" is a fine chat answer).
+DID_IT_RE = re.compile(r"\b(i['’]?ve|i have) (just |now |already )?(opened|started|turned|closed|sent|launched|enabled|"
+                       r"switched|muted|played|installed|updated|downloaded|deleted|moved)\b|"
+                       r"\ball set\b", re.I)
+NOTHING_DONE = ("Sorry - I said I'd do that, but I didn't actually do anything: I couldn't find the right step for "
+                "it. Tell me a bit more (which app or setting), or ask me to use the cloud brain.")
+
+
+def fake_calls(text):
+    """Her reply without the tool calls she only wrote as words."""
+    return re.sub(r"\n{3,}", "\n\n", FAKE_CALL_RE.sub("", text or "")).strip()
+
+
+def empty_claim(text, done_too=True):
+    """A reply that promises or claims an action - or writes out a fake tool call - so it needs a real step.
+    done_too=False leaves "I've done it" claims to the skill path's own check (conversation: HALLUCINATED DONE)."""
+    return bool(FAKE_CALL_RE.search(text or "") or (done_too and DID_IT_RE.search(text or ""))
+                or PROMISE_RE.search(text or ""))
+
+
+def at_empty_promise(task, s):
+    """Pushed once to call a tool after promising to, and still nothing: the cloud brain does it instead (local first,
+    once per task). True when it climbed; False means say honestly that nothing was done."""
+    if not task or not cloud_helper(s) or task.get("climbed"):
+        return False
+    return climb(task, "it kept saying it would do it but never did a step")
+
+
+def own_up(task, text):
+    """No cloud brain to hand an empty promise to: say plainly that nothing was done (and the task isn't done)."""
+    conversation.task_log(f"EMPTY PROMISE: '{(text or '')[:120]}' - no tool called even after a push")
+    if task:
+        task["done"] = False
+    return NOTHING_DONE
 
 
 def ready_info():

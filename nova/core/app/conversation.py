@@ -522,17 +522,6 @@ DONE_CLAIM_RE = re.compile(r"(all set|ready (for|to)\b|is ready|are ready|\bi['�
                            r"launched|enabled|switched|made|done|put|muted|played)|\b(opened|started|launched|enabled)\b[ !.]|\bdone[!.])", re.I)
 
 
-# Her own reply promising an action she didn't take. The small models write a curly ’ as often as a straight ' -
-# "I’ll check that right now." with no tool call slipped through (2026-11-23), as did every "check/look/find" verb.
-# "let me know..." is a question to the user, not a promise.
-PROMISE_RE = re.compile(
-    r"\b(i['’]?ll|i will|i['’]?m|i am|let me(?! know)|going to|now)\b[^.!?]{0,30}\b(click|open|search|play|scroll|type|"
-    r"press|clos|select|tap|launch|start|go to|navigat|lock|mut|paus|turn|(?<!all )set|shut|restart|remind|delet|mov|install|"
-    r"check|look|find|scan|measur)"
-    r"|\b(lock|open|clos|play|search|launch|start|turn|mut|paus|set|shut|restart|delet|mov|install|clean|check|scan|switch|focus|"
-    r"measur)\w*ing\b[^.!?]{0,30}\b(now|right away)\b|\bi['’]?ll do (it|that) (right away|now)\b", re.I)
-
-
 # "Reacting now... I'm dancing!" with no react call: her body never moved (2026-11-18 log).
 BODY_CLAIM_RE = re.compile(r"\b(?:i'?m|i am|i'?ll|let me|watch me)\s+(?:now\s+|just\s+|still\s+)?(?P<v>dancing|dance|clapping|clap|"
                            r"spinning|spin|twirling|laughing|waving|bowing)\b|\breacting now\b|"
@@ -597,7 +586,7 @@ def _agent_loop(activity):
         msgs = [{"role": "system", "content": prompts.system_prompt(model)}] + trimmed_history(model)
         # Ordinary questions are spoken while the answer is still being written. During a multi-step screen task
         # she must not talk early - her "done!" may still be corrected by her own check of the screen.
-        stream = SpeechStream() if not (task and (task["steps"] or task.get("skill"))) and not session.state.get("remote") else None   # 📱: no voice
+        stream = SpeechStream() if not (task and (task["steps"] or task.get("skill"))) and not nudged and not session.state.get("remote") else None   # 📱 / after a push (maybe one more empty promise): not said while written
         session.think("💭 Working out what you need…" if turns == 1 and not did_something else "💭 Deciding the next step…")
         reasoning = session.ThoughtStream()
         level = prompts.reasoning_level(s, task)
@@ -659,7 +648,17 @@ def _agent_loop(activity):
                               "name, a duration in seconds, and 4-8 keys (each {\"at\": 0..1, plus poses such as right_arm_out, "
                               "left_arm_out, lean_side, jump, head_nod}). Then say one short line.")})
             continue
-        if not calls and not nudged and not (task or {}).get("declined") and not (task or {}).get("answer_only") and (claimed_body or (not did_something and not (task or {}).get("did") and PROMISE_RE.search(text or ""))):
+        t, honest = task or {}, False
+        promised = not calls and not t.get("declined") and not t.get("answer_only") and (claimed_body or (
+            not did_something and not t.get("did") and brains.empty_claim(text, not t.get("skill"))))
+        if promised and nudged and not claimed_body:
+            # Pushed once and still only words ("I'm checking it - give me a sec!", live log 2026-12-02): the cloud
+            # brain does it, or she says plainly that nothing happened - never a promise left hanging.
+            if brains.at_empty_promise(task, s):
+                nudged, turns, same_calls = False, 0, 0
+                continue
+            text, honest = brains.own_up(task, text), True
+        elif promised and not nudged:
             # Small models sometimes *say* "I'm clicking it now" without calling a tool. Make her follow through.
             nudged = True
             session.think("🙈 I said I'd do it but didn't actually do anything - doing it properly now.")
@@ -727,12 +726,12 @@ def _agent_loop(activity):
                 # The screen look only advises (it can be wrong, e.g. it calls a written-but-unsent email "not
                 # done"): keep her answer and ask instead of overruling it.
                 text = text.rstrip() + " My screen check wasn't sure it worked - did it?"
-        text = protocol.strip_meta(text)
+        text = protocol.strip_meta(brains.fake_calls(text))     # "*Calling tool…*" written as words isn't said or shown
         if text:
             spoken.append(text)
             if calls:
                 lead_ins.add(len(spoken) - 1)
-            if not (stream and llm.supports_tools(model)):
+            if honest or not (stream and llm.supports_tools(model)):
                 unsaid.append(text)
         if not calls:
             # "Sure! Let's run the command:" said before a step isn't part of the answer once a real answer follows
