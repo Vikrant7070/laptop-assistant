@@ -76,6 +76,7 @@ class Settings:
     phone_calls: bool = True
     email_cloud: bool = False
     mobile: bool = False
+    vr: bool = False                     # Nova in VR: the headset's https address on the home network (vr_link.py)
     phone_quiet: bool = True
     phone_notes_cloud: bool = False
     suggest: bool = False

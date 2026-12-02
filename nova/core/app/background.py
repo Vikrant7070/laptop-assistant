@@ -125,6 +125,8 @@ def start_background():
     integrations.phone.start()                               # only if a bot token is saved
     if config.settings().get("mobile"):
         integrations.mobile.start()                          # the iPhone web app's server (127.0.0.1 only)
+    if config.settings().get("vr"):
+        vr_link.vr_start()                                      # Nova in VR: https on the home network (nova/core/vr.py)
     mcp.start()                                 # 🔌 connectors in data/mcp.json, each on its own thread
     runtime.spawn("background.presence_watch", integrations.presence_watch)
     runtime.spawn("background.activity_watch", privacy.activity_watch)   # off unless ticked in ⚙ Privacy
@@ -293,7 +295,7 @@ quit_hook = None          # set by desktop.py: closes the windows, tray, 3D Nova
 def quit_nova():
     """Shut Nova down completely (not the laptop): ears, notifications, phone, connectors, 3D Nova, then the process."""
     conversation.task_log("QUIT (asked)")
-    for f in (conversation.stop_now, voice_io.mouth.stop, voice_io.ears.stop, integrations.notif_watcher.stop, integrations.mobile.stop, voice_io.ear_close):
+    for f in (conversation.stop_now, voice_io.mouth.stop, voice_io.ears.stop, integrations.notif_watcher.stop, integrations.mobile.stop, vr_link.vr_lan.stop, voice_io.ear_close):
         try:
             f()
         except Exception:
@@ -414,4 +416,4 @@ def pulse_now():
 
 
 # Used only when a function runs; imported last so each module is complete before its siblings load.
-from nova.core.app import body, config, conversation, integrations, learning, privacy, prompts, resume, scheduling, session, suggesting, voice_io  # noqa: E402
+from nova.core.app import body, config, conversation, integrations, learning, privacy, prompts, resume, scheduling, session, suggesting, voice_io, vr_link  # noqa: E402

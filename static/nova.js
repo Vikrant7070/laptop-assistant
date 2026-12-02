@@ -495,7 +495,7 @@ function openSetup(s) {
   $("#reasoning").value = s.reasoning || "auto";
   $("#sounds").checked = s.reaction_sounds !== false; $("#powerOk").checked = !!s.power_ok;
   $("#setup").classList.add("show");
-  loadPhone(); loadGmail(); loadMobile(); loadMcp(); loadForms(); loadWorkers();
+  loadPhone(); loadGmail(); loadMobile(); loadVr(); loadMcp(); loadForms(); loadWorkers();
 }
 /* ---------------- 📱 phone + 🔌 connectors (their own Save buttons) ---------------- */
 function showPhone(p) {
@@ -563,6 +563,24 @@ async function mobDo(body) {
   catch (e) { put($("#mobNote"), html`<span style="color:var(--bad)">${e.message}</span>`); }
 }
 $("#mobOn").onchange = () => mobDo({on: $("#mobOn").checked});
+let vrTimer = null;
+function showVr(v) {                       // 🥽 Nova in VR (nova/core/app/vr_link.py)
+  $("#vrOn").checked = !!v.on;
+  $("#vrBody").style.display = v.on ? "" : "none";
+  put($("#vrUrl"), v.running && v.urls.length
+    ? html`In the Quest's browser, open <b>${v.urls[0]}</b>`
+    : html`${v.error || "Not running yet."}`);
+  $("#vrCodeShow").textContent = v.code ? v.code.replace(/(...)(...)/, "$1 $2") : "";
+  clearTimeout(vrTimer);
+  if (v.on && v.code) vrTimer = setTimeout(loadVr, 4000);          // the code disappears once the headset has used it
+}
+async function loadVr() { try { showVr(await (await fetch("/api/vr")).json()); } catch (e) {} }
+async function vrDo(body) {
+  try { showVr(await api("/api/vr", body)); $("#vrNote").textContent = ""; }
+  catch (e) { put($("#vrNote"), html`<span style="color:var(--bad)">${e.message}</span>`); loadVr(); }
+}
+$("#vrOn").onchange = () => vrDo({on: $("#vrOn").checked});
+$("#vrCode").onclick = () => vrDo({new_code: true});
 $("#mobCode").onclick = () => mobDo({new_code: true});
 function showMcp(j) {
   const icon = {connected: "🟢", failed: "🔴", starting: "🟡", disabled: "⚪", stopped: "⚪"};

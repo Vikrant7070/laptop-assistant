@@ -326,6 +326,19 @@
         </div>
         <p id="mobNote" class="mood" style="margin:6px 0 0"></p>
       </div>
+      <h3 style="margin-top:16px">🥽 Nova in VR (Meta Quest)</h3>
+      <div style="border:1px solid var(--line);border-radius:12px;padding:4px 12px 10px">
+        <p class="mood" style="margin:6px 0 0">See her life-size in your room through a Meta Quest headset and talk to her (hold the trigger). Open the address below in the headset's browser while it is on the same Wi-Fi as this laptop. The first time, the browser warns that the connection isn't private: tap <b>Advanced → Proceed</b>. Steps are in <code>docs/nova-in-vr.md</code>. Only devices on your home Wi-Fi with a pairing code can use it, and anything that changes the laptop asks you Yes / No first.</p>
+        <label class="mood" style="display:block;margin-top:6px"><input type="checkbox" id="vrOn"> Switch on Nova in VR</label>
+        <div id="vrBody" style="display:none">
+          <p id="vrUrl" class="mood" style="margin:6px 0 0"></p>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <button id="vrCode" class="yes" style="width:auto;padding:8px 14px">New pairing code</button>
+            <span id="vrCodeShow" style="font-size:22px;letter-spacing:3px;font-weight:700"></span>
+          </div>
+        </div>
+        <p id="vrNote" class="mood" style="margin:6px 0 0"></p>
+      </div>
 </div>
 <div class="pane" data-pane="forms">
       <h3 style="margin-top:16px">📝 My details for forms</h3>
