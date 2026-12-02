@@ -6,6 +6,7 @@ who *means* to work somewhere, the script says who *has* uncommitted or unmerged
 
 | Area (paths) | Owner (session, agent or person) | Branch | Since |
 |---|---|---|---|
+| Nova in VR (Meta Quest WebXR page): `static/mobile/vr.html`, `nova/core/vr.py`, `nova/core/app/vr_link.py`, the `/vr` + `/m/model`, `/m/hear`, `/m/speak` routes in `nova/core/mobile.py`, ⚙ "Nova in VR" block | Claude session (nova-vr) | `feat/nova-vr` | 2026-12-02 |
 | Improvement roadmap Phase 1: R10 voice state machine (`nova/core/app/voice_machine.py`, the shadow calls in `voice_io.py`); R14, R15, R11, R13, R12 merged | Claude session (roadmap structure) | `feat/r10-voice-state` | 2026-11-22 |
 | Free ladder (strongest free Gemini first, next one when its limit is used up): `nova/brain/usage.py`, `nova/brain/cloud.py`, `config/cloud_free.json`, Brain tab switch. Local first (Part B) merged PR #68 | Claude session (free AI / cloud meter) | `feat/free-model-ladder` | 2026-11-24 |
 | Local first v2 L6 "see whether it gets better": `nova/brainstats.py`, `/api/brain/stats` (`api.py`), `static/brainstats.js`, the Brain tab's stats hook in `static/index.html`, `card["climbed"]` in `resume.save` | Claude session (lf2-l6) | `claude/lf2-l6-brain-stats-e68899` | 2026-11-24 |

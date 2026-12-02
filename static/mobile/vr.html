@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nova in VR</title>
+<!-- Nova in VR: open on a Meta Quest (Quest Browser) at https://<laptop>:5058/vr. Steps: docs/nova-in-vr.md.
+     Everything is drawn on the headset; the laptop only writes down what you say (Whisper) and makes her voice. -->
+<style>
+  :root{--bg:#0d0f1a;--panel:#151829;--line:#272c48;--text:#e9ebff;--muted:#8d93b8;--accent:#7c5cff;--bad:#ff6b8a}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:18px "Segoe UI",system-ui,sans-serif}
+  canvas{display:block;position:fixed;inset:0;width:100%;height:100%}
+  #ui{position:fixed;left:0;right:0;bottom:0;padding:16px;display:flex;flex-direction:column;align-items:center;gap:10px;
+      background:linear-gradient(transparent,rgba(13,15,26,.92) 30%)}
+  button,input{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:12px 22px}
+  button{cursor:pointer} button:hover,button.on{border-color:var(--accent)}
+  .big{font-size:22px;padding:16px 30px;background:var(--accent);border-color:var(--accent)}
+  #talk{user-select:none;-webkit-user-select:none;touch-action:none}
+  #talk.on{background:#ff4d7a;border-color:#ff4d7a}
+  .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+  #line{max-width:760px;text-align:center;min-height:1.4em}
+  #msg{color:var(--muted);font-size:15px;text-align:center;max-width:760px}
+  input{width:7em;text-align:center;letter-spacing:4px}
+  [hidden]{display:none!important}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "@pixiv/three-vrm":"https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@2.1.0/lib/three-vrm.module.js"}}</script>
+</head>
+<body>
+<div id="ui">
+  <div id="line"></div>
+  <div class="row" id="pairRow" hidden>
+    <input id="code" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="off">
+    <button id="pair" class="big">Pair</button>
+  </div>
+  <div class="row" id="enterRow" hidden>
+    <button id="enterAR" class="big" hidden>See her in my room</button>
+    <button id="enterVR" class="big" hidden>Enter VR</button>
+    <button id="talk">🎤 Hold to talk</button>
+  </div>
+  <div id="msg">Loading…</div>
+</div>
+<script type="module">
+import * as THREE from "three";
+import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
+import {VRMLoaderPlugin, VRMUtils} from "@pixiv/three-vrm";
+
+const $ = s => document.querySelector(s);
+const store = {get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+               set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} },
+               del: k => { try { localStorage.removeItem(k); } catch (e) {} }};
+const KEY = "nova_vr_key";
+const msg = t => { $("#msg").textContent = t; };
+function say(t, who) { $("#line").textContent = who ? `${who}: ${t}` : t; panelText(who ? `${who}: ${t}` : t); }
+
+/* ------------------------------------------------------------------ talking to the laptop (mobile.py's /m/ calls) */
+async function call(path, body, raw) {
+  const key = store.get(KEY);
+  const r = await fetch(path, {method: body ? "POST" : "GET", cache: "no-store",
+    headers: Object.assign(body ? {"Content-Type": "application/json"} : {}, key ? {Authorization: "Bearer " + key} : {}),
+    body: body ? JSON.stringify(body) : undefined});
+  if (r.status === 401) { store.del(KEY); showPair(); throw new Error("not paired"); }
+  if (raw) return r;
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `error ${r.status}`);
+  return j;
+}
+function showPair() {
+  $("#pairRow").hidden = false; $("#enterRow").hidden = true;
+  msg("Type the 6-digit code from Nova's settings on the laptop (⚙ → 📱 Phone → Nova in VR → New pairing code).");
+}
+$("#pair").onclick = async () => {
+  try {
+    const j = await call("/m/pair", {code: $("#code").value.replace(/\D/g, ""), name: "Meta Quest"});
+    store.set(KEY, j.key); lastEvent = j.last || 0; start();
+  } catch (e) { msg(e.message); }
+};
+
+/* ------------------------------------------------------------------ the scene */
+const renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType("local-floor");
+renderer.xr.setFoveation(1);
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, .05, 50);
+camera.position.set(0, 1.45, 2.4); camera.lookAt(0, 1.15, 0);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(1, 3, 2); scene.add(sun);
+// a floor and a sky only in the preview and in VR - in mixed reality your own room is the background
+const room = new THREE.Group(); scene.add(room);
+room.add(new THREE.GridHelper(20, 40, 0x3a3f6b, 0x22264a));
+const SKY = new THREE.Color(0x0d0f1a);
+scene.background = SKY;
+addEventListener("resize", () => {
+  if (renderer.xr.isPresenting) return;
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight);
+});
+
+// Her words on a little board beside her head (a speech bubble you can read in the headset).
+const board = document.createElement("canvas"); board.width = 1024; board.height = 256;
+const boardTex = new THREE.CanvasTexture(board); boardTex.colorSpace = THREE.SRGBColorSpace;
+const bubble = new THREE.Mesh(new THREE.PlaneGeometry(1.0, .25), new THREE.MeshBasicMaterial({map: boardTex, transparent: true}));
+bubble.visible = false; scene.add(bubble);
+function panelText(t) {
+  const g = board.getContext("2d"); g.clearRect(0, 0, 1024, 256);
+  if (!t) { bubble.visible = false; return; }
+  g.fillStyle = "rgba(21,24,41,.88)"; g.strokeStyle = "#7c5cff"; g.lineWidth = 6;
+  g.beginPath(); g.roundRect(6, 6, 1012, 244, 36); g.fill(); g.stroke();
+  g.fillStyle = "#e9ebff"; g.font = "40px Segoe UI, system-ui, sans-serif";
+  const words = t.split(/\s+/), lines = []; let cur = "";
+  for (const w of words) { const n = cur ? cur + " " + w : w; if (g.measureText(n).width > 960 && cur) { lines.push(cur); cur = w; } else cur = n; }
+  if (cur) lines.push(cur);
+  const shown = lines.slice(0, 4); if (lines.length > 4) shown[3] += " …";
+  shown.forEach((l, i) => g.fillText(l, 32, 70 + i * 52 + (4 - shown.length) * 26));
+  boardTex.needsUpdate = true; bubble.visible = !!vrm;
+}
+
+/* ------------------------------------------------------------------ her model (the chosen character's model.vrm) */
+const her = new THREE.Group(); scene.add(her);
+let vrm = null, info = null, spread = .3;
+const ARM_DOWN = [new THREE.Quaternion(), new THREE.Quaternion()];
+async function loadHer() {
+  info = await call("/m/model");
+  if (!info.vrm) { msg(`${info.name} has no 3D model yet.`); return; }
+  msg(`Loading ${info.name}…`);
+  const loader = new GLTFLoader(); loader.register(p => new VRMLoaderPlugin(p));
+  loader.setRequestHeader({Authorization: "Bearer " + store.get(KEY)});
+  const gltf = await loader.loadAsync(info.vrm, e => e.total && msg(`Loading ${info.name}… ${Math.round(100 * e.loaded / e.total)}%`));
+  const v = gltf.userData.vrm;
+  VRMUtils.removeUnnecessaryVertices(gltf.scene); VRMUtils.removeUnnecessaryJoints(gltf.scene); VRMUtils.rotateVRM0(v);
+  v.scene.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
+  // VRoid models are made in metres: she stands at her real height. (A model far off a person's size is fitted to 1.6 m.)
+  const box = new THREE.Box3().setFromObject(v.scene), h = box.max.y - box.min.y;
+  const k = h > 1.2 && h < 2.1 ? 1 : 1.6 / h;
+  v.scene.scale.setScalar(k); v.scene.position.y = -box.min.y * k;
+  if (vrm) { her.remove(vrm.scene); VRMUtils.deepDispose(vrm.scene); }
+  vrm = v; her.add(v.scene);
+  if (v.lookAt) { v.lookAt.target = camera; v.lookAt.autoUpdate = true; }
+  // VRM arms point sideways (T-pose): turn them down by her own fit (characters/<id>/character.json), like nova3d.html
+  spread = info.fit && info.fit.spread !== undefined ? +info.fit.spread : .3;
+  ARM_DOWN[0].setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2 - spread);
+  ARM_DOWN[1].setFromAxisAngle(new THREE.Vector3(0, 0, 1), -Math.PI / 2 + spread);
+  msg(`${info.name} is here. ${xrHint}`);
+}
+
+/* ------------------------------------------------------------------ standing there: breathing, blinking, looking at you */
+let talkLevel = 0, nextBlink = 0, blinkAt = -1e9, mood = 0;
+const q = new THREE.Quaternion(), e3 = new THREE.Euler(), headPos = new THREE.Vector3(), camPos = new THREE.Vector3();
+function bone(n) { return vrm.humanoid.getNormalizedBoneNode(n); }
+function setBone(n, x, y, z, post, k = 1) {
+  const b = bone(n); if (!b) return;
+  q.setFromEuler(e3.set(x, y, z)); if (post) q.multiply(post);
+  b.quaternion.slerp(q, k);
+}
+function drive(dt, t) {
+  if (!vrm) return;
+  const k = 1 - Math.exp(-dt / .12), br = Math.sin(t * 1.6);
+  [0, 1].forEach(i => {                   // 0 her right arm, 1 her left
+    const side = i ? "left" : "right", s = i ? -1 : 1, sw = .03 * Math.sin(t * .7 + i);
+    setBone(side + "UpperArm", .05 + sw, 0, s * .02 * br, ARM_DOWN[i], k);
+    setBone(side + "LowerArm", 0, s * (.25 + .1 * talkLevel), 0, null, k);
+    setBone(side + "Hand", 0, 0, s * .2, null, k);
+  });
+  setBone("spine", .02 * br, .03 * Math.sin(t * .4), 0, null, k);
+  setBone("chest", .015 * br, 0, 0, null, k);
+  setBone("hips", 0, .02 * Math.sin(t * .4), .015 * Math.sin(t * .5), null, k);
+  // her head turns towards you (a little; her eyes do the rest), with a small nod while she talks
+  camera.getWorldPosition(camPos); bone("head").getWorldPosition(headPos);
+  const local = her.worldToLocal(camPos.clone()).sub(her.worldToLocal(headPos.clone()));
+  const yaw = Math.max(-.7, Math.min(.7, Math.atan2(local.x, local.z)));
+  const pitch = Math.max(-.35, Math.min(.35, -Math.atan2(local.y, Math.hypot(local.x, local.z))));
+  const nod = .05 * talkLevel * Math.sin(t * 9);
+  setBone("neck", .4 * pitch, .4 * yaw, 0, null, k);
+  setBone("head", .6 * pitch + nod, .6 * yaw, .04 * Math.sin(t * .6), null, k);
+  const em = vrm.expressionManager;
+  if (em) {
+    const now = performance.now();
+    if (now > nextBlink) { blinkAt = now; nextBlink = now + 2200 + Math.random() * 3800; }
+    const bk = (now - blinkAt) / 150, faces = (info && info.style && info.style.faces) || {happy: {happy: 1}};
+    const ex = {blink: bk < 1 ? Math.sin(Math.PI * bk) : 0, aa: Math.min(1, talkLevel * 1.4),
+                oh: .35 * talkLevel * Math.max(0, Math.sin(t * 7))};
+    mood = Math.max(0, mood - dt * .25);                  // a smile when she answers, fading over a few seconds
+    for (const [n, w] of Object.entries(faces.happy || {})) ex[n] = Math.max(ex[n] || 0, .45 * w * mood);
+    if (ex.happy > .3) ex.blink = 0;
+    for (const [n, w] of Object.entries(ex)) if (em.getExpression(n)) em.setValue(n, w);
+  }
+  vrm.update(Math.min(.05, dt));
+  // the speech bubble floats beside her head and turns to face you
+  bubble.position.copy(headPos).add(new THREE.Vector3(0, .32, 0));
+  bubble.lookAt(camPos);
+}
+
+/* ------------------------------------------------------------------ mixed reality / VR */
+let session = null, placed = false, xrHint = "";
+async function setupXR() {
+  const xr = navigator.xr;
+  const ar = xr && await xr.isSessionSupported("immersive-ar").catch(() => false);
+  const vr = xr && await xr.isSessionSupported("immersive-vr").catch(() => false);
+  $("#enterAR").hidden = !ar; $("#enterVR").hidden = !vr;
+  xrHint = ar || vr ? "Press the button to put on the headset view. Hold the trigger to talk to her."
+    : (window.isSecureContext ? "This browser has no VR - you can still talk with the button."
+                              : "VR needs the https address (see docs/nova-in-vr.md).");
+}
+async function enter(mode) {
+  await micReady();                       // ask for the microphone now, while the page is still flat
+  const s = await navigator.xr.requestSession(mode, {requiredFeatures: ["local-floor"], optionalFeatures: ["hand-tracking"]});
+  session = s; placed = false;
+  scene.background = mode === "immersive-ar" ? null : SKY; room.visible = mode !== "immersive-ar";
+  s.addEventListener("end", () => { session = null; scene.background = SKY; room.visible = true; resetPreview(); });
+  await renderer.xr.setSession(s);
+}
+$("#enterAR").onclick = () => enter("immersive-ar").catch(e => msg("Couldn't start: " + e.message));
+$("#enterVR").onclick = () => enter("immersive-vr").catch(e => msg("Couldn't start: " + e.message));
+// Put her on the floor 1.5 m in front of you, facing you (again with the grip button).
+function placeHer() {
+  const p = new THREE.Vector3(), d = new THREE.Vector3();
+  camera.getWorldPosition(p); camera.getWorldDirection(d); d.y = 0;
+  if (d.lengthSq() < 1e-4) d.set(0, 0, -1);
+  d.normalize();
+  her.position.set(p.x + d.x * 1.5, 0, p.z + d.z * 1.5);
+  her.rotation.y = Math.atan2(p.x - her.position.x, p.z - her.position.z);
+  placed = true;
+}
+function resetPreview() { her.position.set(0, 0, 0); her.rotation.set(0, 0, 0); }
+for (const i of [0, 1]) {
+  const c = renderer.xr.getController(i); scene.add(c);
+  c.addEventListener("selectstart", () => talkStart());     // the trigger (or a pinch): hold to talk
+  c.addEventListener("selectend", () => talkEnd());
+  c.addEventListener("squeezestart", () => placeHer());     // the grip button: bring her in front of you
+}
+
+/* ------------------------------------------------------------------ push-to-talk: record here, Whisper on the laptop */
+let ac = null, mic = null, rec = null, chunks = [], recording = false;
+async function audioCtx() { ac = ac || new AudioContext(); if (ac.state !== "running") await ac.resume(); return ac; }
+async function micReady() {
+  await audioCtx();
+  if (mic) return;
+  const stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, channelCount: 1}});
+  mic = ac.createMediaStreamSource(stream);
+  rec = ac.createScriptProcessor(4096, 1, 1);
+  rec.onaudioprocess = ev => { if (recording) chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0))); };
+  const mute = ac.createGain(); mute.gain.value = 0;        // (it must reach the output to run; silently)
+  mic.connect(rec); rec.connect(mute); mute.connect(ac.destination);
+}
+async function talkStart() {
+  if (recording) return;
+  try { await micReady(); } catch (e) { msg("No microphone: " + e.message); return; }
+  stopVoice();                            // talking over her stops her
+  chunks = []; recording = true; $("#talk").classList.add("on"); say("Listening… (let go when you're done)");
+}
+async function talkEnd() {
+  if (!recording) return;
+  recording = false; $("#talk").classList.remove("on");
+  const n = chunks.reduce((a, c) => a + c.length, 0);
+  if (n < ac.sampleRate * .3) { say(""); return; }
+  const all = new Float32Array(n); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+  // down to 16 kHz, 16-bit (what Whisper wants; a third of the upload)
+  const ratio = ac.sampleRate / 16000, out = new Int16Array(Math.floor(n / ratio));
+  for (let i = 0; i < out.length; i++) {
+    const a = Math.floor(i * ratio), b = Math.min(n, Math.floor((i + 1) * ratio)); let s = 0;
+    for (let j = a; j < b; j++) s += all[j];
+    out[i] = Math.max(-32768, Math.min(32767, (s / Math.max(1, b - a)) * 32767));
+  }
+  let bin = ""; const bytes = new Uint8Array(out.buffer);
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  say("…");
+  try {
+    const j = await call("/m/hear", {pcm: btoa(bin), rate: 16000});
+    if (j.text) say(j.text, "You"); else say("Sorry, I didn't catch that - hold the trigger and try again.");
+  } catch (e) { say(e.message); }
+}
+const talkBtn = $("#talk");
+talkBtn.addEventListener("pointerdown", e => { e.preventDefault(); talkStart(); });
+for (const ev of ["pointerup", "pointerleave", "pointercancel"]) talkBtn.addEventListener(ev, () => talkEnd());
+addEventListener("keydown", e => { if (e.code === "Space" && !e.repeat && document.activeElement.tagName !== "INPUT") talkStart(); });
+addEventListener("keyup", e => { if (e.code === "Space") talkEnd(); });
+
+/* ------------------------------------------------------------------ her answers: words on the board, her voice, lips */
+let lastEvent = 0, voiceSrc = null, analyser = null, fakeTalk = 0;
+const level = new Float32Array(1024);
+function stopVoice() {
+  if (voiceSrc) { try { voiceSrc.stop(); } catch (e) {} voiceSrc = null; }
+  if (window.speechSynthesis) speechSynthesis.cancel();
+  fakeTalk = 0;
+}
+async function speak(text) {
+  stopVoice();
+  if (!text) return;
+  mood = 1;
+  try {
+    const r = await call("/m/speak", {text}, true);
+    if (r.status === 200) {
+      const ctx = await audioCtx(), buf = await ctx.decodeAudioData(await r.arrayBuffer());
+      analyser = analyser || Object.assign(ctx.createAnalyser(), {fftSize: 1024});
+      analyser.connect(ctx.destination);
+      const src = ctx.createBufferSource(); src.buffer = buf; src.connect(analyser); src.start();
+      voiceSrc = src; src.onended = () => { if (voiceSrc === src) voiceSrc = null; };
+      return;
+    }
+  } catch (e) { console.warn("her voice:", e); }
+  if (window.speechSynthesis) {           // no natural voice on the laptop: the headset's own voice
+    const u = new SpeechSynthesisUtterance(text);
+    u.onstart = () => fakeTalk = 1; u.onend = u.onerror = () => fakeTalk = 0;
+    speechSynthesis.speak(u);
+  }
+}
+function lipLevel(t) {
+  if (voiceSrc && analyser) {
+    analyser.getFloatTimeDomainData(level);
+    let s = 0; for (const x of level) s += x * x;
+    return Math.min(1, Math.sqrt(s / level.length) * 6);
+  }
+  return fakeTalk ? .5 + .5 * Math.sin(t * 14) * Math.sin(t * 5.3) : 0;
+}
+async function poll() {
+  for (;;) {
+    try {
+      const j = await call(`/m/events?after=${lastEvent}&wait=25`);
+      for (const ev of j.events) {
+        lastEvent = Math.max(lastEvent, ev.id);
+        if (ev.kind === "working") say("…thinking", info && info.name);
+        else if (ev.kind === "reply" || ev.kind === "question") { say(ev.text, info && info.name); speak(ev.text); }
+        else if (ev.kind === "ask") {
+          const t = `${ev.text || "May I?"} (Say yes or no.)`; say(t, info && info.name); speak(t);
+        } else if (ev.kind === "error") { say(ev.text); speak(ev.text); }
+      }
+    } catch (e) {
+      if (!store.get(KEY)) return;
+      await new Promise(r => setTimeout(r, 4000));
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ the loop (flat preview: 30 fps, paused when hidden) */
+const clock = new THREE.Clock();
+let lastFlat = 0, frames = 0;
+renderer.setAnimationLoop(now => {
+  const xr = renderer.xr.isPresenting;
+  if (!xr && (document.hidden || now - lastFlat < 33)) return;
+  lastFlat = now;
+  const dt = Math.min(.1, clock.getDelta()), t = clock.elapsedTime;
+  if (xr && !placed && ++frames > 3) placeHer();
+  if (!xr) frames = 0;
+  talkLevel += (lipLevel(t) - talkLevel) * Math.min(1, dt * 18);
+  drive(dt, t);
+  renderer.render(scene, camera);
+});
+
+async function start() {
+  $("#pairRow").hidden = true; $("#enterRow").hidden = false;
+  await setupXR();
+  try {
+    if (!lastEvent) lastEvent = (await call("/m/events?after=0&wait=0")).last || 0;    // only answers from now on
+    poll();
+    await loadHer();
+  } catch (e) { if (store.get(KEY)) msg("Couldn't reach Nova on the laptop: " + e.message); }
+}
+window.novaVR = {scene, her, camera, get vrm() { return vrm; }, get talkLevel() { return talkLevel; }, placeHer, speak, audioCtx};       // (dev: look at her from the console)
+if (store.get(KEY)) start(); else showPair();
+</script>
+</body>
+</html>

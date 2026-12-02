@@ -15,6 +15,9 @@ Safety, in this order:
   * requests are answered like the Telegram remote: anything that changes the laptop asks Yes / No first, even on Full
     access (app.py passes remote=True).
 Her answers come back as events the page long-polls (/m/events), so a slow answer never ties up a connection.
+
+Nova in VR (static/mobile/vr.html) uses this same app and pairing, but the Quest reaches it through a second, opt-in
+HTTPS listener on the home network (nova/core/vr.py) - see docs/nova-in-vr.md.
 """
 import hashlib
 import hmac
@@ -29,7 +32,7 @@ from collections import deque
 from functools import wraps
 
 from nova import runtime
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, request, send_file, send_from_directory
 
 from nova import store
 from nova.shared import ROOT
@@ -72,8 +75,11 @@ class Mobile:
     on_stop() -> bool; status_text() -> str. All set by app.py, like phone.Phone."""
 
     def __init__(self, on_message=None, on_confirm=None, on_stop=None, status_text=None, state=None, tasks=None,
-                 on_answer=None):
+                 on_answer=None, on_hear=None, on_speak=None, model=None):
         self.on_message, self.on_confirm, self.on_stop, self.status_text = on_message, on_confirm, on_stop, status_text
+        # Nova in VR (static/mobile/vr.html, nova/core/vr.py): on_hear(16 kHz float samples) -> the words said;
+        # on_speak(text) -> (samples, rate) in her voice, or None; model() -> the 3D model info + "path" of model.vrm.
+        self.on_hear, self.on_speak, self.model = on_hear, on_speak, model
         self.state = state or (lambda: {})
         self.tasks = tasks or (lambda: [])      # the Tasks page's rows, read-only
         self.on_answer = on_answer               # on_answer(card id, answers) -> reply dict: a tap on a question card
@@ -233,6 +239,10 @@ class Mobile:
         def index():
             return _page("index.html")
 
+        @app.get("/vr")
+        def vr_page():
+            return _page("vr.html")
+
         @app.get("/<path:name>")
         def asset(name):
             if name.startswith("m/") or not re.fullmatch(r"[\w.-]+", name):
@@ -305,6 +315,55 @@ class Mobile:
         @authed
         def tasks():
             return jsonify(rows=me.tasks())
+
+        # ------------------------------------------------ Nova in VR: her 3D model, push-to-talk, her voice
+        @app.get("/m/model")
+        @authed
+        def model_info():
+            if not me.model:
+                return jsonify(error="not available"), 404
+            info = {k: v for k, v in me.model().items() if k != "path"}
+            return jsonify(info)
+
+        @app.get("/m/model.vrm")
+        @authed
+        def model_file():
+            path = me.model().get("path") if me.model else None
+            if not path:
+                return jsonify(error="no 3D model"), 404
+            r = send_file(path, mimetype="application/octet-stream", max_age=0)
+            r.headers["Cache-Control"] = "no-store"
+            return r
+
+        @app.post("/m/hear")
+        @authed
+        def hear():
+            """A push-to-talk recording from the headset: written down, then asked like a typed message."""
+            from nova.core import vr
+            if not me.on_hear:
+                return jsonify(error="Nova can't listen on this laptop (no Whisper)."), 404
+            b = body()
+            try:
+                audio = vr.pcm_audio(b.get("pcm"), b.get("rate"))
+            except (ValueError, TypeError):
+                return jsonify(error="bad recording"), 400
+            text = (me.on_hear(audio) or "").strip()[:MAX_TEXT] if len(audio) else ""
+            if text:
+                me.ask(text)
+            return jsonify(text=text)
+
+        @app.post("/m/speak")
+        @authed
+        def speak():
+            """Her answer in her own voice (a WAV) for the headset to play; 204 = say it with the browser's voice."""
+            from nova.core import vr
+            text = str(body().get("text") or "").strip()[:MAX_TEXT]
+            got = me.on_speak(text) if (text and me.on_speak) else None
+            if not got:
+                return "", 204
+            r = Response(vr.wav_bytes(*got), mimetype="audio/wav")
+            r.headers["Cache-Control"] = "no-store"
+            return r
 
         @app.post("/m/unpair")
         @authed
