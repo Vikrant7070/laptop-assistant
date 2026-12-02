@@ -261,3 +261,30 @@ def test_read_selection_restores_the_clipboard(monkeypatch, desktop):
     monkeypatch.setattr(desktop, "press", lambda k: setattr(desktop, "clipboard", "the selected words"))   # ctrl+c
     assert app.tools.read_selection() == "the selected words"
     assert desktop.clipboard == "my old clipboard"
+
+
+def test_a_promise_still_empty_after_the_push_is_owned_up_to(brain, monkeypatch):
+    # Live log 2026-12-02: two promises, no tool, and she just stopped - "give me a sec!" was the last word.
+    fake, ran = brain([("I'll check your NVIDIA drivers right now!", []),
+                       ("I'm checking your NVIDIA drivers - just give me a sec!", [])])
+    said = []
+    monkeypatch.setattr(app.voice_io, "speak", lambda t, *a, **k: said.append(t))
+    out, _ = app.answer("is there any update for my nvidia driver")
+    assert not ran and out["reply"] == app.NOTHING_DONE
+    assert app.NOTHING_DONE in " ".join(said) and not any("give me a sec" in t for t in said)   # the 2nd promise is never said
+    assert "EMPTY PROMISE" in store.current().task_log.read_text(encoding="utf-8")
+
+
+def test_a_tool_call_written_as_words_is_not_a_step(brain):
+    fake, ran = brain([("Sure.\n*Calling tool…*\n*(Wait for result.)*", []),
+                       ("", [("open_app", {"name": "chrome"})]), ("Chrome is open.\n*(Calling: done)*", [])])
+    out, _ = app.answer("open chrome")
+    assert ran == [("open_app", {"name": "chrome"})] and "Calling" not in out["reply"]
+
+
+def test_fake_calls_and_claims():
+    assert app.fake_calls("Hi!\n*Calling tool…*\n\n*(Wait for result.)*\nBye.") == "Hi!\n\nBye."
+    assert app.empty_claim("*(Calling: `nvidia-smi` to check the version…)*")
+    assert app.empty_claim("All set - I've installed the update.")
+    assert not app.empty_claim("The capital of France is Paris.")
+    assert not app.empty_claim("I'm ready to help!")

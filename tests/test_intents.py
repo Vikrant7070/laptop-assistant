@@ -14,9 +14,10 @@ APP = Path(app.__file__).parent
 # splits sentences. A new user-intent regex goes in nova/intents.py instead of onto this list.
 NOT_USER_INTENT = {
     ("body", "REACT_RULES"),
+    ("brains", "PROMISE_RE"), ("brains", "FAKE_CALL_RE"), ("brains", "DID_IT_RE"),   # her own reply: a promise, a fake call
     ("brains", "CANT"),                                # her own reply ("I can't do that")                           # reactions to both sides of the chat, a table of its own
     ("conversation", "END"), ("conversation", "CLOSED_STAGE"), ("conversation", "OPEN_STAGE"),
-    ("conversation", "DONE_CLAIM_RE"), ("conversation", "PROMISE_RE"), ("conversation", "BODY_CLAIM_RE"),
+    ("conversation", "DONE_CLAIM_RE"), ("conversation", "BODY_CLAIM_RE"),
     ("integrations", "SECRETY"),                       # a phone notification's text, not the user
     ("learning", "FAILED_RE"),                         # her own final reply
     ("session", "END"),
